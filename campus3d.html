@@ -67126,30 +67126,67 @@ void main() {
 	  myLocationMarker.visible = true;
 	}
 
+	let geoWatch = null;          // watchPosition 的句柄，非空表示正在实时跟随
+	let geoFirstFix = true;       // 是否还没飞过镜头
+
+	function geoExplain(code) {
+	  if (code === 1) return '定位被拒绝，请在浏览器地址栏允许本页使用位置';
+	  if (code === 2) return '拿不到位置：可能是 GPS 未开或信号太弱';
+	  return '定位超时，换个开阔处再试一次';
+	}
+
+	function stopGeoWatch(btn) {
+	  if (geoWatch !== null && navigator.geolocation) navigator.geolocation.clearWatch(geoWatch);
+	  geoWatch = null;
+	  geoFirstFix = true;
+	  if (btn) btn.textContent = '我的位置';
+	}
+
 	function locateMe(btn) {
-	  if (!navigator.geolocation) {
-	    btn.textContent = '浏览器不支持定位';
+	  // 已经有在跟的，就当作开关：再点一次停止
+	  if (geoWatch !== null) { stopGeoWatch(btn); return; }
+
+	  if (!navigator.geolocation) { btn.textContent = '浏览器不支持定位'; return; }
+
+	  // 手机用 http://192.168.x.x:8899 打开时不是安全上下文，浏览器一律拒绝定位。
+	  // 这里说清楚怎么办，而不是丢一句「定位失败」。
+	  if (!window.isSecureContext) {
+	    btn.textContent = '需 HTTPS 才能定位';
+	    ui.toast?.('当前是 http 打开，浏览器禁止定位；请用 https 网址，或在本机用 http://localhost 打开');
+	    setTimeout(() => { btn.textContent = '我的位置'; }, 4200);
 	    return;
 	  }
+
 	  btn.textContent = '定位中…';
-	  navigator.geolocation.getCurrentPosition(
+	  const opts = { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 };
+
+	  geoFirstFix = true;
+	  geoWatch = navigator.geolocation.watchPosition(
 	    (pos) => {
 	      const dx = (pos.coords.longitude - CAMPUS_ANCHOR.lng) * M_PER_LNG;
 	      const dz = -(pos.coords.latitude - CAMPUS_ANCHOR.lat) * M_PER_LAT;
 	      const x = Math.max(-150, Math.min(150, dx));
 	      const z = Math.max(-165, Math.min(165, dz));
-	      placeMarker(x, z);
 	      const dist = Math.hypot(dx, dz);
-	      flyTo(new Vector3(x - 40, 70, z + 70), new Vector3(x, 4, z), 1.8);
-	      btn.textContent = dist > 400 ? `你在校区外 ${(dist / 1000).toFixed(1)} km` : '已定位到我';
-	      setTimeout(() => { btn.textContent = '我的位置'; }, 3200);
-	      if (dist > 400) ui.toast?.('你不在校区范围内，已按方向定位到最近边界');
+
+	      placeMarker(x, z);
+	      // 第二次以后的定位只挪标记，不动镜头，避免走两步镜头就飞一次
+	      if (geoFirstFix) {
+	        geoFirstFix = false;
+	        flyTo(new Vector3(x - 40, 70, z + 70), new Vector3(x, 4, z), 1.8);
+	        btn.textContent = dist > 400 ? `你在校区外 ${(dist / 1000).toFixed(1)} km` : '已定位到我 · 跟随中';
+	        if (dist > 400) ui.toast?.('你不在校区范围内，已按方向定位到最近边界');
+	      } else {
+	        btn.textContent = `跟随中 · 精度 ±${Math.round(pos.coords.accuracy)} m`;
+	      }
 	    },
 	    (err) => {
+	      stopGeoWatch(btn);
 	      btn.textContent = err.code === 1 ? '需要授权定位' : '定位失败';
-	      setTimeout(() => { btn.textContent = '我的位置'; }, 2600);
+	      ui.toast?.(geoExplain(err.code));
+	      setTimeout(() => { btn.textContent = '我的位置'; }, 3200);
 	    },
-	    { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 },
+	    opts,
 	  );
 	}
 
